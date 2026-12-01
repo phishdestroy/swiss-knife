@@ -22,8 +22,13 @@ import {
   convertGMTToUnixSeconds,
 } from "@/utils";
 import { stringify } from "viem";
+import { useCompactParameterInputs } from "../ParameterInputStyle";
 import TabsSelector from "@/components/Tabs/TabsSelector";
 import { motion } from "framer-motion";
+import {
+  compactFormatSelectProps,
+  compactValueFieldProps,
+} from "@/components/decodedParams/paramStyles";
 
 // Types and Interfaces
 interface IntInputProps extends InputProps {
@@ -34,9 +39,11 @@ interface IntInputProps extends InputProps {
   isArrayChild?: boolean;
   setFunctionIsDisabled: (value: boolean) => void;
   defaultEthFormatIndex?: number;
+  onValidationChange?: (isInvalid: boolean) => void;
+  compact?: boolean;
 }
 
-const futureTimeOptions = ["minutes", "hours", "days"] as const;
+const futureTimeOptions = ["seconds", "minutes", "hours", "days"] as const;
 type FutureTimeOption = (typeof futureTimeOptions)[number];
 interface SelectedFutureTimeOptionState {
   label: FutureTimeOption;
@@ -53,8 +60,12 @@ export const IntInput = ({
   isArrayChild,
   setFunctionIsDisabled,
   defaultEthFormatIndex,
+  onValidationChange,
+  compact = false,
   ...props
 }: IntInputProps) => {
+  const dense = useCompactParameterInputs();
+  const compactControls = compact || dense;
   // Refs
   const prevValueRef = useRef<string>("0");
   const buttonClickedRef = useRef<boolean>(false);
@@ -74,6 +85,10 @@ export const IntInput = ({
   const [isError, setIsError] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
 
+  useEffect(() => {
+    onValidationChange?.(isError || isNaN(Number(displayValue)));
+  }, [isError, displayValue, onValidationChange]);
+
   // time state
   const [showLocalTime, setShowLocalTime] = useState(false);
   const [timeSelectedTabIndex, setTimeSelectedTabIndex] = useState(0);
@@ -82,8 +97,8 @@ export const IntInput = ({
   );
   const [selectedFutureTimeOption, setSelectedFutureTimeOption] =
     useState<SelectedFutureTimeOptionState>({
-      label: futureTimeOptions[0],
-      value: futureTimeOptions[0],
+      label: "minutes",
+      value: "minutes",
     });
   const [futureTimeInput, setFutureTimeInput] = useState<number>();
   const [futureTimeInputError, setFutureTimeInputError] = useState(false);
@@ -92,8 +107,8 @@ export const IntInput = ({
 
   // Add new effect to handle initial value
   useEffect(() => {
-    if (value) {
-      handleValueUpdate(value, selectedEthFormatOption);
+    if (value || selectedEthFormatOption.value === "Bps %") {
+      handleValueUpdate(value || "0", selectedEthFormatOption);
     }
   }, []);
 
@@ -131,7 +146,7 @@ export const IntInput = ({
         const weiAmount = newValue;
         const convertedValue = convertTo(format, weiAmount);
 
-        if (format.value === "Bps ↔️ %") {
+        if (format.value === "Bps %") {
           setDisplayValue(convertedValue.slice(0, -1));
         } else if (format.value === "Unix Time") {
           setDisplayValue(
@@ -171,13 +186,13 @@ export const IntInput = ({
             label: prevValueRef.current as EthFormatOption,
             value: prevValueRef.current as EthFormatOption,
           },
-          displayValue
+          displayValue.trim() || "0"
         );
 
         // Convert Wei to new format for display
         const newDisplayValue = convertTo(selectedEthFormatOption, weiAmount);
 
-        if (selectedEthFormatOption.value === "Bps ↔️ %") {
+        if (selectedEthFormatOption.value === "Bps %") {
           setDisplayValue(newDisplayValue.slice(0, -1));
         } else if (selectedEthFormatOption.value === "Unix Time") {
           setDisplayValue(
@@ -252,7 +267,7 @@ export const IntInput = ({
     ) {
       return "Please enter an integer value";
     }
-    if (selectedEthFormatOption.value === "Bps ↔️ %") {
+    if (selectedEthFormatOption.value === "Bps %") {
       return "Please enter a value between 0 and 10,000";
     }
     return stringify(e.message);
@@ -267,6 +282,9 @@ export const IntInput = ({
     const currentTimestamp = Math.floor(Date.now() / 1000);
     let multiplier = 1;
     switch (selectedFutureTimeOption.value) {
+      case "seconds":
+        multiplier = 1;
+        break;
       case "minutes":
         multiplier = 60;
         break;
@@ -298,7 +316,7 @@ export const IntInput = ({
 
   // Render helpers
   const renderInputField = () => (
-    <Box position="relative" width="100%">
+    <Box position="relative" width="100%" minW={0} flex={1}>
       <motion.div
         initial={false}
         animate={{
@@ -341,13 +359,24 @@ export const IntInput = ({
         />
       </motion.div>
       <InputField
+        {...(compactControls ? compactValueFieldProps : {})}
         InputLeftElement={
-          selectedEthFormatOption?.value === "Bps ↔️ %" ? (
-            <InputLeftElement bg="whiteAlpha.100">%</InputLeftElement>
+          selectedEthFormatOption?.value === "Bps %" ? (
+            <InputLeftElement
+              bg="whiteAlpha.100"
+              top="1px"
+              bottom="1px"
+              left="1px"
+              h="auto"
+              borderLeftRadius={compactControls ? "3px" : "md"}
+              pointerEvents="none"
+            >
+              %
+            </InputLeftElement>
           ) : undefined
         }
-        pl={selectedEthFormatOption?.value === "Bps ↔️ %" ? "14" : undefined}
-        bg={isDelayedAnimating ? "bg.900" : undefined}
+        pl={selectedEthFormatOption?.value === "Bps %" ? "14" : undefined}
+        {...(isDelayedAnimating ? { bg: "bg.900" } : {})}
         value={displayValue}
         type={
           selectedEthFormatOption?.value === "Unix Time" ? "date-time" : "text"
@@ -392,7 +421,13 @@ export const IntInput = ({
 
   const renderUnixTimeControls = () => (
     <Box>
-      <HStack mt="1" ml="4" fontSize="sm" color="whiteAlpha.800">
+      <HStack
+        flexWrap="wrap"
+        mt="1"
+        ml={{ base: 0, md: 4 }}
+        fontSize="sm"
+        color="whiteAlpha.800"
+      >
         <Box>
           {
             (showLocalTime
@@ -431,7 +466,7 @@ export const IntInput = ({
   );
 
   const renderCurrentTimeTab = () => (
-    <HStack mt="8">
+    <HStack mt={4} flexWrap="wrap" gap={2}>
       <Button
         size="sm"
         onClick={() => {
@@ -452,7 +487,7 @@ export const IntInput = ({
   );
 
   const renderFutureTimeTab = () => (
-    <HStack mt="3">
+    <HStack mt="3" flexWrap="wrap" gap={2}>
       <Button
         size="sm"
         onClick={() => {
@@ -499,6 +534,8 @@ export const IntInput = ({
   // Main render
   return (
     <Box
+      minW={0}
+      sx={{ containerType: "inline-size", containerName: "integer-input" }}
       {...(selectedEthFormatOption?.value === "Unix Time"
         ? {
             bg: "blackAlpha.600",
@@ -507,14 +544,52 @@ export const IntInput = ({
           }
         : {})}
     >
-      <InputInfo input={input} />
-      <HStack>
+      {compact ? (
+        <Box
+          as="label"
+          fontSize="11px"
+          fontFamily="mono"
+          color="text.secondary"
+          mb={1}
+          htmlFor={props.id}
+        >
+          {input.name || input.type}
+        </Box>
+      ) : (
+        <InputInfo input={input} />
+      )}
+      <HStack
+        align="stretch"
+        spacing={2}
+        sx={
+          compactControls
+            ? { flexDirection: "row" }
+            : {
+                flexDirection: "column",
+                "@container integer-input (min-width: 380px)": {
+                  flexDirection: "row",
+                },
+              }
+        }
+      >
         {renderInputField()}
         <DarkSelect
-          boxProps={{
-            minW: "9rem",
-            fontSize: "small",
-          }}
+          {...(compactControls ? compactFormatSelectProps : {})}
+          boxProps={
+            compactControls
+              ? compactFormatSelectProps.boxProps
+              : {
+                  minW: 0,
+                  w: "full",
+                  sx: {
+                    "@container integer-input (min-width: 380px)": {
+                      width: "7rem",
+                    },
+                  },
+                  flexShrink: 0,
+                  fontSize: "small",
+                }
+          }
           selectedOption={selectedEthFormatOption}
           setSelectedOption={(option) =>
             setSelectedEthFormatOption(option as ETHSelectedOptionState)
