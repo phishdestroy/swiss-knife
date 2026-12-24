@@ -1,8 +1,8 @@
 {
-  "checked_at": "2026-12-23T19:53:12.830419+00:00",
+  "checked_at": "2026-12-24T08:40:39.957175+00:00",
   "upstream": "swiss-knife-xyz/swiss-knife",
   "upstream_branch": "master",
-  "upstream_commit": "be66541a53796fe3c53bbf96fda9d37470023422",
+  "upstream_commit": "f0b7134842975dd3ddcdf0b749be1322f148ccbb",
   "version": 1,
   "workflow_policy": "preserve fork workflows; never import upstream workflows"
 }
