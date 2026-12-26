@@ -23,12 +23,14 @@ import {
   WrapItem,
 } from "@chakra-ui/react";
 import { ArrowUpRight } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { Layout } from "@/components/Layout";
 import type { LinkPreview } from "@/lib/linkPreview";
 import {
-  privacyProtocolGroups,
-  privacyProtocols,
+  getPrivacyGroups,
+  privacyTypes,
+  type PrivacyFilter,
+  type PrivacyProtocolGroup,
   type PrivacyProtocolEntry,
   type PrivacyProtocolSource,
   type PrivacyStatus,
@@ -54,7 +56,7 @@ const statusColorMap: Record<
   },
 };
 
-type FeeTone = "best" | "ok" | "caution";
+type FeeTone = "best" | "ok" | "caution" | "na";
 
 type FeeSummary = {
   deposit: string;
@@ -71,6 +73,14 @@ type FeeSummary = {
     wait: FeeTone;
   };
 };
+
+const stealthFees = (withdrawal: string): FeeSummary => ({
+  deposit: "Sender gas",
+  withdrawal,
+  transfer: "N/A",
+  wait: "Confirmation",
+  tones: { deposit: "ok", withdrawal: "caution", transfer: "na", wait: "ok" },
+});
 
 const feeSummaryByProtocolId: Record<string, FeeSummary> = {
   "tornado-cash": {
@@ -133,71 +143,113 @@ const feeSummaryByProtocolId: Record<string, FeeSummary> = {
     },
   },
   "privacy-pools-v2": {
-    deposit: "0%",
-    withdrawal: "Relayer quote",
-    transfer: "Relayer quote",
-    wait: "ASP approval\n+ registration",
+    deposit: "0% vetting",
+    withdrawal: "~0.1% + gas",
+    transfer: "~0.1% + gas",
+    wait: "ASP · minutes",
     notes: {
+      deposit: ["Yield wrappers charge 20% of earned yield."],
       wait: [
-        "ASP approval means 0xbow has approved the deposit label for private actions.",
-        "No fixed approval timeframe is published for the V2 testnet.",
-        "Registration is a one-time wallet setup so encrypted notes can be received and discovered.",
+        "Register keys to receive notes. Private spending requires approval of the original deposit.",
       ],
     },
+    tones: { deposit: "best", withdrawal: "ok", transfer: "ok", wait: "ok" },
+  },
+  "tacit-starfish": {
+    deposit: "Leader fee",
+    withdrawal: "0.1% + base + tip",
+    transfer: "Base + tip",
+    wait: "~20 min / block",
     tones: {
-      deposit: "best",
+      deposit: "caution",
       withdrawal: "caution",
       transfer: "caution",
       wait: "ok",
     },
   },
-  "veil-cash": {
-    deposit: "0.3%",
-    withdrawal: "0% extra fee",
-    transfer: "0% extra fee",
-    wait: "Instant or KYT:\n~15m",
+  "tacit-pay": {
+    deposit: "Gas",
+    withdrawal: "Route dependent",
+    transfer: "Relay quote",
+    wait: "Proof + relay",
+    tones: {
+      deposit: "ok",
+      withdrawal: "caution",
+      transfer: "caution",
+      wait: "ok",
+    },
+  },
+  hinkal: {
+    deposit: "0.25%",
+    withdrawal: "0.25%",
+    transfer: "0.25%",
+    wait: "Screening",
+    tones: { deposit: "ok", withdrawal: "ok", transfer: "ok", wait: "ok" },
+  },
+  umbra: stealthFees("Gas or relay"),
+  fluidkey: stealthFees("Network quote"),
+  cloaked: stealthFees("Gas + buffer"),
+  zama: {
+    deposit: "Wrap 1:1",
+    withdrawal: "Redeem 1:1 / send at quote",
+    transfer: "N/A",
+    wait: "Decryption on exit",
     notes: {
+      transfer: [
+        "No pool. Token transfers can incur network and encryption fees.",
+      ],
+      deposit: [
+        "1:1 is the conversion rate. Transaction costs can still apply.",
+      ],
+    },
+    tones: { deposit: "na", withdrawal: "na", transfer: "na", wait: "ok" },
+  },
+  mirage: {
+    deposit: "Gas + quoted fee",
+    withdrawal: "0%",
+    transfer: "N/A",
+    wait: "Est. 2–5 min",
+    notes: {
+      deposit: [
+        "The sender pays Ethereum gas to fund the escrow. Mirage quotes one service fee per payment or batch, with a 0.15% base adjusted for liquidity and execution costs.",
+      ],
+      withdrawal: ["Direct to wallet. No withdrawal needed."],
       wait: [
-        "KYT = Know Your Transaction screening.",
-        "Verified users can enter instantly.",
-        "For 0xbow screening, Veil docs say most checks finish in about 15 minutes; complex cases can take up to 5 days.",
-        "A 6-hour holding-period flow applies, but cleared deposits can move forward before the full 6 hours.",
+        "The payment form estimates 2–5 minutes. Delivery depends on Ethereum congestion and node liquidity.",
       ],
     },
     tones: {
       deposit: "ok",
       withdrawal: "best",
-      transfer: "best",
+      transfer: "na",
       wait: "ok",
     },
   },
 };
 
-const feeToneStyles: Record<
-  FeeTone,
-  { color: string; bg: string; border: string }
-> = {
+const feeToneStyles: Record<FeeTone, { color: string; bg: string }> = {
   best: {
-    color: "green.100",
-    bg: "rgba(34,197,94,0.13)",
-    border: "rgba(34,197,94,0.32)",
+    color: "#54F5A5",
+    bg: "#0B3127",
   },
   ok: {
-    color: "yellow.100",
-    bg: "rgba(234,179,8,0.14)",
-    border: "rgba(234,179,8,0.3)",
+    color: "#FFD453",
+    bg: "#35290D",
   },
   caution: {
-    color: "orange.100",
-    bg: "rgba(249,115,22,0.14)",
-    border: "rgba(249,115,22,0.32)",
+    color: "#FF808B",
+    bg: "#391723",
+  },
+  na: {
+    color: "#B5B9C4",
+    bg: "#1C1D23",
   },
 };
 
 const feeLegendItems: Array<{ tone: FeeTone; label: string }> = [
-  { tone: "best", label: "Best: 0% / no extra fee" },
-  { tone: "ok", label: "Low fixed fee / known check" },
-  { tone: "caution", label: "Variable / capped / limited" },
+  { tone: "best", label: "No extra fee or wait" },
+  { tone: "ok", label: "Low fee or standard check" },
+  { tone: "caution", label: "Variable fee or limited support" },
 ];
 
 const getFaviconUrl = (domain: string) =>
@@ -221,6 +273,8 @@ const chainIconMap: Array<[string, string]> = [
   ["Base", "base"],
   ["BNB", "bsc"],
   ["BSC", "bsc"],
+  ["Citrea", "citrea"],
+  ["Robinhood Chain", "robinhood"],
   ["Ethereum", "ethereum"],
   ["Gnosis", "gnosis.webp"],
   ["OP ", "optimism"],
@@ -241,6 +295,11 @@ const tokenLogoSources: Record<string, string> = {
   MATIC: "/tokenIcons/pol.png",
   POL: "/tokenIcons/pol.png",
   SUSDS: "/tokenIcons/susds.png",
+  PPETH: "/tokenIcons/eth.png",
+  PPUSDC: "/tokenIcons/usdc.png",
+  PPUSDT: "/tokenIcons/usdt.png",
+  CUSDC: "/tokenIcons/usdc.png",
+  CUSDT: "/tokenIcons/usdt.png",
   USDC: "/tokenIcons/usdc.png",
   USDS: "/tokenIcons/usds.webp",
   USDT: "/tokenIcons/usdt.png",
@@ -351,7 +410,7 @@ const ProtocolLogo = ({
         </Text>
       ) : (
         <Image
-          src={getFaviconUrl(protocol.logoDomain)}
+          src={protocol.logoSrc ?? getFaviconUrl(protocol.logoDomain)}
           alt={`${protocol.name} logo`}
           boxSize={`${Math.max(size - 12, 22)}px`}
           rounded="sm"
@@ -561,7 +620,7 @@ const FeeNoteTooltip = ({
       hasArrow
       maxW="360px"
     >
-      <Box as="span" display="inline-flex" cursor="help">
+      <Box display="flex" flex="1" cursor="help">
         {children}
       </Box>
     </Tooltip>
@@ -581,54 +640,45 @@ const FeeCell = ({
 
   return (
     <FeeNoteTooltip note={note}>
-      <Box
-        as="span"
-        display="inline-flex"
-        alignItems="center"
-        justifyContent="center"
-        maxW="100%"
-        minH="30px"
-        px={2.5}
-        py={1}
-        rounded="md"
+      <Flex
+        flex="1"
+        align="center"
+        justify="center"
+        px={3}
+        py={3}
         bg={colors.bg}
-        border="1px solid"
-        borderColor={colors.border}
         color={colors.color}
         fontSize="sm"
         lineHeight="18px"
-        fontWeight="semibold"
+        fontWeight="bold"
+        sx={{ fontVariantNumeric: "tabular-nums" }}
+        transition="filter 120ms ease"
+        _hover={{ filter: "brightness(1.18)" }}
         textAlign="center"
+        overflowWrap="anywhere"
+        whiteSpace="pre-line"
       >
-        <Text as="span" overflowWrap="anywhere" whiteSpace="pre-line">
-          {value}
-        </Text>
-      </Box>
+        {value}
+      </Flex>
     </FeeNoteTooltip>
   );
 };
 
 const FeeLegend = () => (
-  <Wrap spacing={2} mb={3}>
-    {feeLegendItems.map((item) => {
-      const colors = feeToneStyles[item.tone];
-
+  <Wrap spacingX={5} spacingY={2} mb={3}>
+    {feeLegendItems.map(({ tone, label }) => {
+      const { color } = feeToneStyles[tone];
       return (
-        <WrapItem key={item.tone}>
-          <HStack
-            spacing={2}
-            minH="28px"
-            px={2.5}
-            py={1}
-            rounded="md"
-            bg={colors.bg}
-            border="1px solid"
-            borderColor={colors.border}
-            color={colors.color}
-          >
-            <Box boxSize="7px" rounded="full" bg={colors.color} />
-            <Text fontSize="xs" fontWeight="semibold" lineHeight="16px">
-              {item.label}
+        <WrapItem key={tone}>
+          <HStack spacing={2} minH="24px">
+            <Box
+              boxSize="8px"
+              rounded="full"
+              bg={color}
+              boxShadow={`0 0 9px ${color}55`}
+            />
+            <Text fontSize="xs" color="text.secondary" fontWeight="medium">
+              {label}
             </Text>
           </HStack>
         </WrapItem>
@@ -661,19 +711,31 @@ const ProtocolHeading = ({
       </HStack>
       {showProvider && (
         <Text color="text.tertiary" fontSize="xs" mt={1} noOfLines={1}>
-          {protocol.provider}
+          {protocol.provider === protocol.name
+            ? protocol.privacyType
+            : protocol.provider}
         </Text>
       )}
     </Box>
   </HStack>
 );
 
+const gridLine = "#53535C";
+
+const featureDividers = {
+  "& > :nth-of-type(n+3)": {
+    borderLeft: "1px solid",
+    borderColor: gridLine,
+    textAlign: "center",
+  },
+};
+
 const TableHeaderCell = ({ children }: { children: ReactNode }) => (
   <Box
     role="columnheader"
     px={4}
     py={3}
-    color="text.tertiary"
+    color="#B0B5C2"
     fontSize="11px"
     fontWeight="semibold"
     textTransform="uppercase"
@@ -683,16 +745,66 @@ const TableHeaderCell = ({ children }: { children: ReactNode }) => (
   </Box>
 );
 
-const ProtocolTableRow = ({ protocol }: { protocol: PrivacyProtocolEntry }) => {
-  const summary = getFeeSummary(protocol);
+const comparisonViews = {
+  Fees: [
+    "Deposit / receive",
+    "Withdraw / send",
+    "In-pool transfer",
+    "Wait / approval",
+  ],
+  Privacy: ["Privacy type", "Sender", "Recipient", "Transfer amount"],
+};
+type View = keyof typeof comparisonViews;
+type ComparisonRowProps = { protocol: PrivacyProtocolEntry; view: View };
 
+function comparisonCells(protocol: PrivacyProtocolEntry, view: View) {
+  if (view === "Privacy") {
+    return [
+      protocol.privacyType,
+      protocol.sender,
+      protocol.recipient,
+      protocol.amount,
+    ].map((value, index) => (
+      <Text
+        key={comparisonViews.Privacy[index]}
+        px={3}
+        py={3}
+        alignSelf="center"
+        textAlign="center"
+        w="full"
+        fontSize="sm"
+        color="text.primary"
+        fontWeight="medium"
+      >
+        {value}
+      </Text>
+    ));
+  }
+  const summary = getFeeSummary(protocol);
+  const details = {
+    deposit: protocol.depositFee,
+    withdrawal: protocol.withdrawalFee,
+    transfer: protocol.transferFee,
+    wait: protocol.waitTime,
+  };
+  return (["deposit", "withdrawal", "transfer", "wait"] as const).map((key) => (
+    <FeeCell
+      key={key}
+      value={summary[key]}
+      tone={summary.tones[key]}
+      note={summary.notes?.[key] ?? [details[key]]}
+    />
+  ));
+}
+
+const ProtocolTableRow = ({ protocol, view }: ComparisonRowProps) => {
   return (
     <Grid
       role="row"
       templateColumns={TABLE_COLUMNS}
+      sx={featureDividers}
       alignItems="center"
-      borderTop="1px solid"
-      borderColor="border.subtle"
+      _notFirst={{ borderTop: "1px solid", borderColor: gridLine }}
       _hover={{ bg: "rgba(255,255,255,0.025)" }}
     >
       <Box role="cell" px={4} py={4} minW={0}>
@@ -725,51 +837,28 @@ const ProtocolTableRow = ({ protocol }: { protocol: PrivacyProtocolEntry }) => {
       <Box role="cell" px={4} py={4} minW={0}>
         <ChainAssetSummary protocol={protocol} />
       </Box>
-      <Box role="cell" px={4} py={4} minW={0}>
-        <FeeCell
-          value={summary.deposit}
-          tone={summary.tones.deposit}
-          note={summary.notes?.deposit}
-        />
-      </Box>
-      <Box role="cell" px={4} py={4} minW={0}>
-        <FeeCell
-          value={summary.withdrawal}
-          tone={summary.tones.withdrawal}
-          note={summary.notes?.withdrawal}
-        />
-      </Box>
-      <Box role="cell" px={4} py={4} minW={0}>
-        <FeeCell
-          value={summary.transfer}
-          tone={summary.tones.transfer}
-          note={summary.notes?.transfer}
-        />
-      </Box>
-      <Box role="cell" px={4} py={4} minW={0}>
-        <FeeCell
-          value={summary.wait}
-          tone={summary.tones.wait}
-          note={summary.notes?.wait}
-        />
-      </Box>
+      {comparisonCells(protocol, view).map((cell, index) => (
+        <Box
+          key={comparisonViews[view][index]}
+          role="cell"
+          display="flex"
+          alignSelf="stretch"
+          minW={0}
+        >
+          {cell}
+        </Box>
+      ))}
     </Grid>
   );
 };
 
-const MobileProtocolCard = ({
-  protocol,
-}: {
-  protocol: PrivacyProtocolEntry;
-}) => {
-  const summary = getFeeSummary(protocol);
-
+const MobileProtocolCard = ({ protocol, view }: ComparisonRowProps) => {
   return (
     <Box
       rounded="lg"
       bg="rgba(255,255,255,0.04)"
       border="1px solid"
-      borderColor="border.subtle"
+      borderColor={gridLine}
       p={4}
     >
       <Flex align="flex-start" justify="space-between" gap={3}>
@@ -801,94 +890,129 @@ const MobileProtocolCard = ({
         <ChainAssetSummary protocol={protocol} assetLimit={4} />
       </Box>
 
-      <SimpleGrid columns={2} spacing={2.5} mt={4}>
-        <DetailBlock
-          label="Deposit"
-          value={
-            <FeeCell
-              value={summary.deposit}
-              tone={summary.tones.deposit}
-              note={summary.notes?.deposit}
-            />
-          }
-        />
-        <DetailBlock
-          label="Withdraw"
-          value={
-            <FeeCell
-              value={summary.withdrawal}
-              tone={summary.tones.withdrawal}
-              note={summary.notes?.withdrawal}
-            />
-          }
-        />
-        <DetailBlock
-          label="Transfer"
-          value={
-            <FeeCell
-              value={summary.transfer}
-              tone={summary.tones.transfer}
-              note={summary.notes?.transfer}
-            />
-          }
-        />
-        <DetailBlock
-          label="Wait"
-          value={
-            <FeeCell
-              value={summary.wait}
-              tone={summary.tones.wait}
-              note={summary.notes?.wait}
-            />
-          }
-        />
+      <SimpleGrid
+        columns={2}
+        spacing="1px"
+        bg={gridLine}
+        rounded="md"
+        overflow="hidden"
+        mt={4}
+      >
+        {comparisonCells(protocol, view).map((cell, index) => (
+          <Flex
+            key={comparisonViews[view][index]}
+            direction="column"
+            bg="bg.base"
+            minW={0}
+          >
+            <Text
+              py={1.5}
+              fontSize="11px"
+              textAlign="center"
+              color="text.tertiary"
+              fontWeight="semibold"
+            >
+              {comparisonViews[view][index]}
+            </Text>
+            {cell}
+          </Flex>
+        ))}
       </SimpleGrid>
     </Box>
   );
 };
 
-const FeeComparisonTable = () => (
-  <Box>
-    <FeeLegend />
+const ComparisonTable = ({
+  protocols,
+  view,
+}: {
+  protocols: PrivacyProtocolEntry[];
+  view: View;
+}) => {
+  const headerRef = useRef<HTMLDivElement>(null);
+  return (
+    <Box>
+      {view === "Fees" ? (
+        <FeeLegend />
+      ) : (
+        <Text mb={3} fontSize="sm" color="text.secondary">
+          What a public observer sees during a payment. Shielded rows describe
+          internal transfers where available. Deposits and withdrawals can
+          reveal addresses and amounts. Stealth addresses hide the link to a
+          recipient’s usual wallet.
+        </Text>
+      )}
 
-    <Box
-      display={{ base: "none", md: "block" }}
-      rounded="lg"
-      bg="rgba(255,255,255,0.032)"
-      border="1px solid"
-      borderColor="border.subtle"
-      overflowX="auto"
-      role="table"
-      aria-label="Privacy protocol fee comparison"
-    >
-      <Box minW={TABLE_MIN_WIDTH}>
-        <Grid
-          role="row"
-          templateColumns={TABLE_COLUMNS}
-          bg="rgba(255,255,255,0.05)"
-          borderBottom="1px solid"
-          borderColor="border.subtle"
+      <Box
+        display={{ base: "none", md: "block" }}
+        rounded="lg"
+        bg="rgba(255,255,255,0.032)"
+        border="1px solid"
+        borderColor={gridLine}
+        role="table"
+        aria-label={view + " comparison"}
+      >
+        {/* Keep sticky positioning outside the horizontal scroll container. */}
+        <Box
+          ref={headerRef}
+          position="sticky"
+          top={0}
+          zIndex={1}
+          overflow="hidden"
+          bg="bg.base"
+          roundedTop="lg"
         >
-          <TableHeaderCell>Protocol</TableHeaderCell>
-          <TableHeaderCell>Chains / Assets</TableHeaderCell>
-          <TableHeaderCell>Deposit</TableHeaderCell>
-          <TableHeaderCell>Withdraw</TableHeaderCell>
-          <TableHeaderCell>In-pool transfer</TableHeaderCell>
-          <TableHeaderCell>Wait / approval</TableHeaderCell>
-        </Grid>
-        {privacyProtocols.map((protocol) => (
-          <ProtocolTableRow key={protocol.id} protocol={protocol} />
-        ))}
+          <Grid
+            minW={TABLE_MIN_WIDTH}
+            sx={featureDividers}
+            role="row"
+            templateColumns={TABLE_COLUMNS}
+            bg="rgba(255,255,255,0.085)"
+            boxShadow={`inset 0 -1px ${gridLine}`}
+          >
+            <TableHeaderCell>Protocol</TableHeaderCell>
+            <TableHeaderCell>Chains / Assets</TableHeaderCell>
+            {comparisonViews[view].map((label) => (
+              <TableHeaderCell key={label}>{label}</TableHeaderCell>
+            ))}
+          </Grid>
+        </Box>
+        <Box
+          overflowX="auto"
+          roundedBottom="lg"
+          onScroll={(event) => {
+            if (headerRef.current)
+              headerRef.current.scrollLeft = event.currentTarget.scrollLeft;
+          }}
+        >
+          <Box minW={TABLE_MIN_WIDTH}>
+            {protocols.map((protocol) => (
+              <ProtocolTableRow
+                key={protocol.id}
+                protocol={protocol}
+                view={view}
+              />
+            ))}
+          </Box>
+        </Box>
       </Box>
-    </Box>
 
-    <VStack display={{ base: "flex", md: "none" }} align="stretch" spacing={3}>
-      {privacyProtocols.map((protocol) => (
-        <MobileProtocolCard key={protocol.id} protocol={protocol} />
-      ))}
-    </VStack>
-  </Box>
-);
+      <VStack
+        display={{ base: "flex", md: "none" }}
+        align="stretch"
+        spacing={3}
+      >
+        {protocols.map((protocol) => (
+          <MobileProtocolCard
+            key={protocol.id}
+            protocol={protocol}
+            view={view}
+          />
+        ))}
+      </VStack>
+    </Box>
+  );
+};
 
 const ProtocolDetails = ({ protocol }: { protocol: PrivacyProtocolEntry }) => (
   <Box
@@ -898,17 +1022,56 @@ const ProtocolDetails = ({ protocol }: { protocol: PrivacyProtocolEntry }) => (
     _first={{ borderTop: "0", pt: 0 }}
   >
     <ProtocolHeading protocol={protocol} />
-    <Text color="text.secondary" fontSize="sm" lineHeight="20px" mt={3}>
-      {protocol.bestFor}
-    </Text>
+    {protocol.parentId && (
+      <Text color="text.secondary" fontSize="sm" lineHeight="20px" mt={3}>
+        {protocol.bestFor}
+      </Text>
+    )}
 
     <SimpleGrid columns={{ base: 1, md: 2, xl: 3 }} spacing={4} mt={4}>
+      <DetailBlock label="Sender" value={protocol.sender} />
+      <DetailBlock label="Recipient" value={protocol.recipient} />
+      <DetailBlock label="Transfer amount" value={protocol.amount} />
       <DetailBlock label="Networks" value={joinList(protocol.networks)} />
-      <DetailBlock label="Assets" value={joinList(protocol.assets)} />
+      {protocol.depositsByNetwork ? (
+        <DetailBlock
+          label="Deposits by network"
+          value={Object.entries(protocol.depositsByNetwork).map(
+            ([chain, assets]) => (
+              <Text key={chain}>
+                <strong>{chain}</strong> · {joinList(assets)}
+              </Text>
+            )
+          )}
+        />
+      ) : (
+        <DetailBlock label="Assets" value={joinList(protocol.assets)} />
+      )}
       <DetailBlock label="Amount model" value={protocol.amountModel} />
-      <DetailBlock label="Deposit fee" value={protocol.depositFee} />
-      <DetailBlock label="Withdraw fee" value={protocol.withdrawalFee} />
-      <DetailBlock label="Transfer fee" value={protocol.transferFee} />
+      <DetailBlock
+        label={
+          protocol.privacyType === "Stealth addresses"
+            ? "Receive fee"
+            : "Deposit fee"
+        }
+        value={protocol.depositFee}
+      />
+      <DetailBlock
+        label={
+          protocol.privacyType === "Stealth addresses"
+            ? "Send fee"
+            : "Withdraw fee"
+        }
+        value={protocol.withdrawalFee}
+      />
+      <DetailBlock
+        label={
+          protocol.privacyType === "Confidential tokens"
+            ? "Token transfer fee"
+            : "In-pool transfer fee"
+        }
+        value={protocol.transferFee}
+      />
       <DetailBlock label="Wait / approval" value={protocol.waitTime} />
       <DetailBlock label="Transfer model" value={protocol.transferModel} />
       <DetailBlock label="Privacy model" value={protocol.privacyModel} />
@@ -936,7 +1099,7 @@ const ProtocolDetails = ({ protocol }: { protocol: PrivacyProtocolEntry }) => (
   </Box>
 );
 
-const DetailsSection = () => (
+const DetailsSection = ({ groups }: { groups: PrivacyProtocolGroup[] }) => (
   <Box id="details" mt={10} scrollMarginTop="88px">
     <Flex
       align={{ base: "flex-start", md: "center" }}
@@ -956,14 +1119,14 @@ const DetailsSection = () => (
           Details and sources
         </Heading>
         <Text color="text.secondary" fontSize="sm" lineHeight="20px" mt={1}>
-          Expanded notes stay here so the table remains the primary view.
+          Review fees, custody, screening and privacy limits for each protocol.
         </Text>
       </Box>
     </Flex>
 
     <Accordion allowMultiple>
       <VStack align="stretch" spacing={3}>
-        {privacyProtocolGroups.map((group) => (
+        {groups.map((group) => (
           <AccordionItem
             key={group.id}
             rounded="lg"
@@ -991,7 +1154,7 @@ const DetailsSection = () => (
                         {group.name}
                       </Text>
                       {group.entries.length > 1 && (
-                        <TagPill>{group.entries.length} versions</TagPill>
+                        <TagPill>{group.entries.length} entries</TagPill>
                       )}
                     </HStack>
                     <Text color="text.secondary" fontSize="sm" mt={1}>
@@ -1175,11 +1338,48 @@ const ExternalDashboardsSection = ({
   </Box>
 );
 
+function ChoiceGroup<T extends string>({
+  label,
+  options,
+  selected,
+  onChange,
+}: {
+  label: string;
+  options: readonly T[];
+  selected: T;
+  onChange: (value: T) => void;
+}) {
+  return (
+    <Flex role="group" aria-label={label} gap={1.5} wrap="wrap">
+      {options.map((option) => (
+        <Button
+          key={option}
+          size="sm"
+          variant="outline"
+          aria-pressed={selected === option}
+          borderColor={selected === option ? "primary.400" : "border.default"}
+          bg={selected === option ? "whiteAlpha.200" : "transparent"}
+          color="text.primary"
+          _hover={{ bg: "whiteAlpha.200" }}
+          _focusVisible={focusRing}
+          onClick={() => onChange(option)}
+        >
+          {option}
+        </Button>
+      ))}
+    </Flex>
+  );
+}
+
 const PrivacyPageClient = ({
   externalDashboards,
 }: {
   externalDashboards: LinkPreview[];
 }) => {
+  const [filter, setFilter] = useState<PrivacyFilter>("All");
+  const [view, setView] = useState<View>("Fees");
+  const groups = getPrivacyGroups(filter);
+  const protocols = groups.flatMap((group) => group.entries);
   return (
     <Layout
       allowSticky
@@ -1208,8 +1408,8 @@ const PrivacyPageClient = ({
             Privacy Protocols
           </Heading>
           <Text color="text.secondary" fontSize="sm" lineHeight="21px" mt={2}>
-            Fee-first comparison of Ethereum privacy tools. Gas and relayer
-            quotes can change by chain and wallet.
+            Compare costs and see which payment details stay private on
+            Ethereum.
           </Text>
         </Box>
 
@@ -1232,15 +1432,29 @@ const PrivacyPageClient = ({
         </Button>
       </Flex>
 
-      <FeeComparisonTable />
-
-      <HStack spacing={2} flexWrap="wrap" mt={3}>
-        <TagPill>Gas is separate unless noted</TagPill>
-        <TagPill>Relayer quotes can vary</TagPill>
-        <TagPill>Privacy Pools V2 is Sepolia only</TagPill>
-      </HStack>
-
-      <DetailsSection />
+      <Flex justify="space-between" gap={3} wrap="wrap" mb={4}>
+        <ChoiceGroup
+          label="Privacy type"
+          options={["All", ...privacyTypes]}
+          selected={filter}
+          onChange={setFilter}
+        />
+        <ChoiceGroup
+          label="Compare"
+          options={["Fees", "Privacy"]}
+          selected={view}
+          onChange={setView}
+        />
+      </Flex>
+      <ComparisonTable protocols={protocols} view={view} />
+      {view === "Fees" && (
+        <Text mt={3} color="text.tertiary" fontSize="xs">
+          Gas is separate unless included in the quote. Transfer fees cover
+          internal payments. For stealth wallets, compare receiving and sending
+          instead.
+        </Text>
+      )}
+      <DetailsSection key={filter} groups={groups} />
 
       <ExternalDashboardsSection dashboards={externalDashboards} />
     </Layout>

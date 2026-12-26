@@ -1,3 +1,32 @@
+export const privacyTypes = [
+  "Shielded pools",
+  "Private payments",
+  "Stealth addresses",
+  "Confidential tokens",
+] as const;
+export type PrivacyType = (typeof privacyTypes)[number];
+export type PrivacyFilter = PrivacyType | "All";
+
+const shieldedTransfer = {
+  privacyType: "Shielded pools",
+  sender: "Shielded",
+  recipient: "Shielded",
+  amount: "Shielded",
+} as const;
+
+const stealthPayment = {
+  privacyType: "Stealth addresses",
+  sender: "Public",
+  recipient: "One-time address",
+  amount: "Public",
+  networks: ["Ethereum"],
+  assets: ["ETH", "ERC-20"],
+  amountModel: "The sender chooses the amount. The transfer is public.",
+  depositFee: "The sender pays network fees to send to a fresh address.",
+  transferFee: "No in-pool transfer. Payments settle directly on Ethereum.",
+  waitTime: "Allow for transaction confirmation and wallet discovery.",
+} as const satisfies Partial<PrivacyProtocolEntry>;
+
 export type PrivacyStatus = "Mainnet" | "Public testnet";
 
 export type PrivacyProtocolSource = {
@@ -8,17 +37,23 @@ export type PrivacyProtocolSource = {
 export type PrivacyProtocolEntry = {
   id: string;
   parentId?: string;
+  privacyType: PrivacyType;
+  sender: string;
+  recipient: string;
+  amount: string;
   name: string;
   version?: string;
   provider: string;
   status: PrivacyStatus;
   url: string;
   logoDomain: string;
+  logoSrc?: string;
   logoBg?: string;
   accent: string;
   bestFor: string;
   networks: string[];
   assets: string[];
+  depositsByNetwork?: Record<string, string[]>;
   amountModel: string;
   depositFee: string;
   withdrawalFee: string;
@@ -42,22 +77,32 @@ export type PrivacyProtocolGroup = {
 
 export const externalDashboardLinks = [
   {
-    url: "https://private-transfers.pse.dev/",
-    fallbackTitle: "Private Transfers Analysis",
-    fallbackDescription:
-      "PSE dashboard for comparing private transfer systems, fees, constraints, and implementation tradeoffs.",
-  },
-  {
-    url: "https://l2beat.com/privacy/summary",
+    url: "https://ethbeat.org/privacy/summary",
   },
   {
     url: "https://shhheth.com/",
   },
 ] as const;
 
+// Cross-check relayer tickers with Entrypoint.assets(token).enabled.
+// The relayer also lists swap-only tokens.
+const v2Deposits = {
+  Ethereum: ["ETH", "ppETH", "ppUSDC", "ppUSDT"],
+  "BNB Chain": ["BNB", "ppUSDT", "FDUSD", "U"],
+  Citrea: ["cBTC"],
+  Optimism: ["ETH", "ppETH", "ppUSDC", "ppUSDT"],
+  Base: ["ETH", "ppETH", "ppUSDC", "USDT"],
+  Arbitrum: ["ETH", "ppETH", "ppUSDC", "ppUSDT"],
+  "Robinhood Chain": ["ETH", "USDG"],
+};
+
 export const privacyProtocols: PrivacyProtocolEntry[] = [
   {
     id: "tornado-cash",
+    ...shieldedTransfer,
+    sender: "Deposit link hidden",
+    recipient: "Public on exit",
+    amount: "Fixed in Classic",
     name: "Tornado Cash",
     provider: "Tornado Cash DAO / immutable contracts",
     status: "Mainnet",
@@ -142,6 +187,7 @@ export const privacyProtocols: PrivacyProtocolEntry[] = [
   },
   {
     id: "railgun",
+    ...shieldedTransfer,
     name: "RAILGUN",
     provider: "RAILGUN DAO ecosystem",
     status: "Mainnet",
@@ -202,6 +248,10 @@ export const privacyProtocols: PrivacyProtocolEntry[] = [
   },
   {
     id: "privacy-pools-v1",
+    ...shieldedTransfer,
+    sender: "Deposit link hidden",
+    recipient: "Public on exit",
+    amount: "Public on exit",
     parentId: "privacy-pools",
     name: "Privacy Pools",
     version: "V1",
@@ -285,166 +335,486 @@ export const privacyProtocols: PrivacyProtocolEntry[] = [
   },
   {
     id: "privacy-pools-v2",
+    ...shieldedTransfer,
     parentId: "privacy-pools",
     name: "Privacy Pools",
     version: "V2",
     provider: "0xbow",
-    status: "Public testnet",
+    status: "Mainnet",
     url: "https://v2.privacypools.com/",
     logoDomain: "privacypools.com",
     accent: "#F6C851",
     bestFor:
-      "Testing 0xbow's passkey-secured V2 wallet, private transfers, and payment requests on Sepolia.",
-    networks: ["Sepolia"],
-    assets: ["ETH", "USDC", "USDT"],
+      "Send privately, swap assets or earn Aave yield inside an approved pool.",
+    networks: Object.keys(v2Deposits),
+    assets: Array.from(new Set(Object.values(v2Deposits).flat())),
+    depositsByNetwork: v2Deposits,
     amountModel:
-      "Arbitrary Sepolia testnet deposits into ETH, USDC, or USDT shielded notes.",
-    depositFee: "0% app-listed deposit fee.",
+      "Deposit a supported asset or use the router to mint yield shares (pp tokens). On Ethereum, USDC and USDT enter as shares. Base accepts plain USDT.",
+    depositFee:
+      "Enabled deposits have a 0% vetting fee. The documented Ethereum and BNB Chain yield wrappers take 20% of earned yield.",
     withdrawalFee:
-      "Relayer-quoted cost through the V2 app; no fixed protocol percentage is published for the testnet.",
+      "The relayer typically charges about 0.1% plus a fixed gas component. Check the live quote.",
     transferFee:
-      "Private in-pool transfers are supported and use a relayer quote; no fixed protocol percentage is published.",
+      "The app quotes a relayer fee, typically about 0.1% plus gas, in the asset being sent.",
     waitTime:
-      "Deposits need ASP approval before private actions; no fixed approval timeframe is published for the V2 testnet. Wallets also need a one-time onchain registration before receiving encrypted notes.",
+      "Private spending requires association set provider (ASP) approval and an onchain update, typically within minutes. Register keys to receive notes.",
     transferModel:
-      "Private transfers and payment requests move shielded notes inside the pool; recipients can import or discover received notes.",
+      "Send notes to a registered account or withdraw to a public address. Swap support varies by network.",
     privacyModel:
-      "Shielded notes are held locally and spent with proofs; relayers submit transfer or withdrawal transactions without exposing the user wallet as sender.",
+      "Internal transfers hide both parties and the amount. The asset and relayer fee remain visible. Withdrawals reveal the destination and amount.",
     cryptography:
-      "Groth16 zero-knowledge proofs, Poseidon commitments, Merkle / ASP proofs, nullifiers, and registered viewing keys.",
+      "Zero-knowledge proofs authorize note spends. Separate keys control spending and viewing.",
     compliance:
-      "The V2 app identifies 0xbow ASP as its compliance provider; approved labels are required before private withdrawal or transfer.",
+      "ASP approval applies to each deposit and the notes derived from it.",
     custody:
-      "Non-custodial testnet notes secured by local wallet / passkey flows. Losing local keys or backups can strand shielded testnet funds.",
+      "The user controls the note keys. Yield shares also depend on the wrapper and Aave contracts.",
     userCaveat:
-      "Use Sepolia assets only. The visible app relayer is 0xBow Relayer and quoted fees can change with gas and relayer settings.",
+      "A public exit can link funds back to the depositor. Back up your account before depositing.",
     sources: [
       {
-        label: "V2 app",
-        href: "https://v2.privacypools.com/",
+        label: "Live relayer networks",
+        href: "https://relayer-v2-prod-149184580131.us-east1.run.app/v1/details",
       },
       {
-        label: "0xbow GitHub",
-        href: "https://github.com/0xbow-io",
+        label: "BNB Chain deployment",
+        href: "https://docs.privacypools.com/deployments/bnb",
       },
       {
-        label: "UI chain config",
-        href: "https://github.com/0xbow-io/privacy-pools-website/blob/main/src/config/chainData.ts",
+        label: "Citrea deployment",
+        href: "https://docs.privacypools.com/deployments/citrea",
+      },
+      {
+        label: "Ethereum deployment",
+        href: "https://docs.privacypools.com/deployments/mainnet",
+      },
+      {
+        label: "V1 and V2",
+        href: "https://docs.privacypools.com/introduction/v1-vs-v2",
+      },
+      {
+        label: "ASP approval",
+        href: "https://docs.privacypools.com/protocol/asp/attestation-flow",
       },
       {
         label: "Relayer fees",
-        href: "https://github.com/0xbow-io/privacy-pools-core/blob/main/packages/relayer/README.md",
+        href: "https://docs.privacypools.com/using/relayer-fees-and-exact-amounts",
       },
       {
-        label: "Entrypoint fees",
-        href: "https://github.com/0xbow-io/privacy-pools-core/blob/main/docs/docs/layers/contracts/entrypoint.md",
-      },
-      {
-        label: "Pool proof model",
-        href: "https://github.com/0xbow-io/privacy-pools-core/blob/main/docs/docs/layers/contracts/privacy-pools.md",
+        label: "Withdrawals",
+        href: "https://docs.privacypools.com/operations/withdraw",
       },
     ],
   },
   {
-    id: "veil-cash",
-    name: "Veil Cash",
-    provider: "Veil Cash",
+    ...shieldedTransfer,
+    id: "tacit-starfish",
+    parentId: "tacit",
+    name: "Tacit Starfish",
+    provider: "Tacit · Beta",
     status: "Mainnet",
-    url: "https://www.veil.cash/",
-    logoDomain: "veil.cash",
-    accent: "#7DE2D1",
+    url: "https://tacit.finance/starfish/",
+    logoDomain: "tacit.finance",
+    accent: "#79D4FC",
+    networks: ["Ethereum"],
+    assets: ["ETH", "TAC", "DAI", "wstETH"],
     bestFor:
-      "Base users who want arbitrary ETH / USDC private transfers with built-in screening.",
-    networks: ["Base"],
-    assets: ["ETH", "USDC"],
+      "Hold private shares in an asset pool and earn a share of its payment fees.",
     amountModel:
-      "Arbitrary ETH and USDC deposits, private transfers, and withdrawals.",
+      "A deposit buys shares in one asset pool. Their value changes as fees accrue.",
     depositFee:
-      "0.3% on deposits, taken in the same deposit transaction in the app. Minimum shielded amounts are 0.01 ETH or 20 USDC after the fee.",
-    withdrawalFee: "Withdrawals use Veil's relayer with no extra relay fee.",
+      "The block leader collects a quoted fee on top of the deposit. Ethereum gas is separate.",
+    withdrawalFee:
+      "The pool keeps 0.1% of the withdrawal plus the base fee. The block leader receives a tip.",
     transferFee:
-      "Private transfers use Veil's relayer with no extra relay fee.",
+      "The base fee stays in the pool. A separate tip goes to the block leader.",
     waitTime:
-      "Verified users can be instant. 0xbow screening is usually under 15 minutes, can take up to 5 days, and may include a 6 hour holding period.",
+      "A block usually takes about 20 minutes. Each step may need a block.",
     transferModel:
-      "Transfer inside the pool to a registered recipient, or withdraw to any Ethereum address.",
+      "Send private notes to a Starfish address. Ethereum contracts verify batched spends.",
     privacyModel:
-      "Shielded balances are encrypted onchain UTXOs; operators and third parties cannot see balances or transfers.",
+      "Note ownership and amounts are private. Deposits and withdrawals expose addresses and amounts. A block prover can group parts of a payment.",
     cryptography:
-      "UTXO model with Groth16 zero-knowledge proofs, Poseidon hashing, encrypted UTXOs, and relayed private actions.",
+      "Locally generated proofs, encrypted notes and STARK verification of batched activity.",
     compliance:
-      "Deposits require Coinbase EAS, Binance BABT, Ethos, or 0xbow KYT screening before they enter the pool.",
+      "The published payment flow describes proof checks without a separate deposit approval step.",
     custody:
-      "Non-custodial keypair derived from wallet signature, passkey, or imported key. Losing the key can lose pool funds.",
+      "The user holds the recovery key. Exits depend on the pool contracts and block production.",
     userCaveat:
-      "Live ETH and USDC pools were audited in 2026; older fixed-denomination legacy pools had a recovered verifier incident and should not be confused with the current pools.",
+      "Mainnet beta. If block production stops, the emergency exit process can take weeks.",
     sources: [
       {
-        label: "Protocol intro",
-        href: "https://docs.veil.cash/",
+        label: "How Starfish works",
+        href: "https://tacit.finance/starfish/docs/how-it-works/",
       },
       {
-        label: "How to use",
-        href: "https://docs.veil.cash/veil-cash-pools/how-to-use-veil-cash",
+        label: "Fees and recovery",
+        href: "https://tacit.finance/starfish/app/tacit-v2.html",
+      },
+    ],
+  },
+  {
+    ...shieldedTransfer,
+    id: "tacit-pay",
+    parentId: "tacit",
+    name: "Tacit Pay",
+    provider: "Tacit",
+    status: "Mainnet",
+    url: "https://tacit.finance/pay/eth/",
+    logoDomain: "tacit.finance",
+    accent: "#79D4FC",
+    networks: ["Ethereum"],
+    assets: ["ETH"],
+    bestFor: "Make private ETH payments from a browser using a local key.",
+    amountModel:
+      "The ETH app can split payments across fixed-size notes and a variable private balance.",
+    depositFee: "Funding the pool requires Ethereum gas.",
+    withdrawalFee:
+      "The selected route determines whether a relay fee applies. Check the amount received.",
+    transferFee:
+      "The app can relay a payment without the sender paying gas directly. Check the relay quote.",
+    waitTime:
+      "Allow time for local proof generation, relay submission and Ethereum confirmation.",
+    transferModel:
+      "Send from a private balance to another Tacit address or withdraw to a public wallet.",
+    privacyModel:
+      "Private note transfers conceal ownership and value. Public funding and exit amounts can still be correlated.",
+    cryptography:
+      "Browser-generated Groth16 proofs, note commitments and nullifiers.",
+    compliance:
+      "The ETH pool verifies proofs. Relay availability depends on the route.",
+    custody:
+      "The recovery key restores private notes. The pool contracts are immutable.",
+    userCaveat:
+      "A relay may see your IP address and submission time. Save your recovery key before funding.",
+    sources: [
+      { label: "ETH app", href: "https://tacit.finance/pay/eth/" },
+      {
+        label: "Pool and relays",
+        href: "https://github.com/z0r0z/tacit/blob/main/docs/EVM-POOL.md",
+      },
+    ],
+  },
+  {
+    id: "mirage",
+    privacyType: "Private payments",
+    sender: "Node pays",
+    recipient: "Public",
+    amount: "Public",
+    name: "Mirage",
+    provider: "Mirage",
+    status: "Mainnet",
+    url: "https://www.mirageprivacy.com/",
+    logoDomain: "mirageprivacy.com",
+    accent: "#F96305",
+    bestFor:
+      "Sending stablecoins quickly and privately to one or many recipients.",
+    networks: ["Ethereum"],
+    assets: ["USDC", "USDT", "ETH"],
+    amountModel: "Choose the token and amount per recipient or import a CSV.",
+    depositFee:
+      "The sender pays Ethereum gas to fund the escrow. Mirage quotes one service fee per payment or batch, with a 0.15% base adjusted for liquidity and execution costs.",
+    withdrawalFee:
+      "No withdrawal fee. Funds arrive directly in the recipient’s wallet.",
+    transferFee: "N/A",
+    waitTime:
+      "The payment form estimates 2–5 minutes. Delivery depends on Ethereum congestion and node liquidity.",
+    transferModel:
+      "A node pays each recipient from its own wallet and proves delivery.",
+    privacyModel:
+      "Each incoming payment omits the sender’s funding address and the other recipients. The asset, amount and time of each transfer remain public.",
+    cryptography:
+      "Encrypted payment instructions and a zero-knowledge proof for each transfer.",
+    compliance:
+      "The app’s signed quote includes the funding address, assets, amounts and salted participant commitments. After funding, the API screens each address separately and can link it to the same quote.",
+    custody:
+      "Non-custodial. The sender deploys one escrow per payment or batch.",
+    userCaveat:
+      "Mirage is in open beta. Its technical FAQ says the protocol has not undergone a formal security audit. Senders can recover the remaining escrow balance when no node has an active reservation. Some older escrows also require a 30-minute wait after funding.",
+    sources: [
+      {
+        label: "Send a private payment",
+        href: "https://docs.mirageprivacy.com/learn/getting-started/your-first-private-payment/",
       },
       {
-        label: "FAQ",
-        href: "https://docs.veil.cash/veil-cash-pools/faq",
+        label: "Batch payments",
+        href: "https://docs.mirageprivacy.com/learn/using-mirage/batch-payments/",
       },
       {
-        label: "Verified users",
-        href: "https://docs.veil.cash/intro/verified-users",
+        label: "Proof of delivery",
+        href: "https://docs.mirageprivacy.com/learn/privacy/zero-knowledge-proofs/",
       },
       {
-        label: "0xbow screening",
-        href: "https://docs.veil.cash/intro/verified-users/0xbow-screening",
+        label: "Fees and timing",
+        href: "https://docs.mirageprivacy.com/learn/help/fees-and-timing/",
       },
       {
-        label: "Deployments / audit",
-        href: "https://docs.veil.cash/technical/deployments",
+        label: "Privacy and compliance",
+        href: "https://docs.mirageprivacy.com/learn/help/privacy-and-compliance/",
       },
       {
-        label: "SDK",
-        href: "https://github.com/veildotcash/veildotcash-sdk",
+        label: "Payment recovery",
+        href: "https://docs.mirageprivacy.com/learn/using-mirage/payment-recovery/",
       },
+      {
+        label: "Open beta announcement",
+        href: "https://www.mirageprivacy.com/blog/mirage-open-beta-zk-escrows-and-encrypted-workspaces/",
+      },
+      {
+        label: "Security audit status",
+        href: "https://docs.mirageprivacy.com/developers/technical-faq/#has-mirage-been-audited",
+      },
+      {
+        label: "Escrow contracts",
+        href: "https://github.com/MiragePrivacy/escrow",
+      },
+    ],
+  },
+  {
+    ...shieldedTransfer,
+    id: "hinkal",
+    name: "Hinkal",
+    provider: "Hinkal Wallet",
+    status: "Mainnet",
+    url: "https://hinkal.io/wallet-info",
+    logoDomain: "hinkal.io",
+    accent: "#A978F8",
+    networks: ["Ethereum"],
+    assets: ["ETH", "ERC-20"],
+    bestFor:
+      "Move between public and confidential accounts, send privately and swap supported tokens.",
+    amountModel: "Choose an amount in a supported wallet asset.",
+    depositFee: "Hinkal Wallet charges 0.25% to shield funds, plus gas.",
+    withdrawalFee:
+      "Unshielding or sending privately held funds to a public address costs 0.25% plus gas.",
+    transferFee:
+      "Private-to-private sends cost 0.25%. Private swaps cost 0.35%. Gas is separate.",
+    waitTime: "Incoming deposits undergo address screening before private use.",
+    transferModel:
+      "Transfer between confidential accounts or send to a public Ethereum address.",
+    privacyModel:
+      "Confidential transfers conceal balances and payment details from public observers. A public payout reveals the recipient and value.",
+    cryptography:
+      "Zero-knowledge proofs authorize spends and demonstrate deposit eligibility. Viewing keys allow disclosure.",
+    compliance:
+      "Hinkal screens deposit addresses with Merkle Science and retains the link to each deposit ID.",
+    custody:
+      "The comparison covers the self-custodial Hinkal Wallet. Managed integrations have different key controls.",
+    userCaveat:
+      "A later risk flag can block private use and restrict withdrawal to the original public address.",
+    sources: [
+      {
+        label: "Wallet",
+        href: "https://hinkal.io/docs/hinkal-wallet-features",
+      },
+      {
+        label: "Key custody",
+        href: "https://hinkal.io/wallet-info",
+      },
+      {
+        label: "Wallet fees",
+        href: "https://hinkal.io/docs/hinkal-wallet-fees",
+      },
+      {
+        label: "Screening",
+        href: "https://hinkal.io/docs/security-and-compliance-compliance",
+      },
+    ],
+  },
+  {
+    ...stealthPayment,
+    id: "umbra",
+    name: "Umbra Cash",
+    provider: "ScopeLift",
+    status: "Mainnet",
+    url: "https://app.umbra.cash/",
+    logoDomain: "umbra.cash",
+    logoSrc: "/external/umbra.png",
+    logoBg: "#20212A",
+    accent: "#827BF6",
+    bestFor:
+      "Receive payments through a registered wallet or ENS name without publishing your usual address as the destination.",
+    withdrawalFee:
+      "Spend ETH with gas or use the available token withdrawal or relayer route.",
+    transferModel:
+      "The sender derives a one-time address from the recipient’s registered keys. The recipient scans announcements to find payments.",
+    privacyModel:
+      "The sender knows the intended recipient. Observers see the sender, the one-time destination and the amount.",
+    cryptography:
+      "Stealth key derivation separates payment discovery from control of the receiving address.",
+    compliance:
+      "Recipients register keys. The transfer does not require a pool admission decision.",
+    custody:
+      "The recipient derives the spending key from their own wallet keys and the payment announcement.",
+    userCaveat:
+      "Withdrawing to a known wallet can identify the recipient. Registration and withdrawal can require gas.",
+    sources: [
+      {
+        label: "Protocol and limitations",
+        href: "https://github.com/ScopeLift/umbra-protocol",
+      },
+      { label: "Setup and receive", href: "https://app.umbra.cash/" },
+    ],
+  },
+  {
+    ...stealthPayment,
+    id: "fluidkey",
+    name: "Fluidkey",
+    provider: "Fluidkey",
+    status: "Mainnet",
+    url: "https://www.fluidkey.com/",
+    logoDomain: "fluidkey.com",
+    accent: "#47A2F8",
+    bestFor:
+      "Receive funds through a reusable ENS name and manage one-time smart accounts in a single wallet.",
+    withdrawalFee: "Ethereum sends cost the network fee shown in the wallet.",
+    transferModel:
+      "Each name lookup returns a fresh address. The wallet tracks receipts across the user’s smart accounts.",
+    privacyModel:
+      "A public observer sees individual payments. Fluidkey has viewing access to discover incoming funds.",
+    cryptography:
+      "Separate viewing and spending keys control discovery and one-time smart account ownership.",
+    compliance:
+      "Onchain receipts use ordinary Ethereum transfers. Bank services have separate identity requirements.",
+    custody:
+      "The user retains spending control. Fluidkey’s viewing access lets it track receipts.",
+    userCaveat:
+      "Combining several receipts in one payment can publicly link their addresses.",
+    sources: [
+      {
+        label: "Keys and addresses",
+        href: "https://docs.fluidkey.com/readme/frequently-asked-questions/",
+      },
+      {
+        label: "Ethereum fees",
+        href: "https://docs.fluidkey.com/readme/fee-structure/",
+      },
+    ],
+  },
+  {
+    ...stealthPayment,
+    id: "cloaked",
+    name: "Cloaked",
+    provider: "Cloaked",
+    status: "Mainnet",
+    url: "https://app.clkd.xyz/",
+    logoDomain: "clkd.xyz",
+    accent: "#ACBDF9",
+    bestFor:
+      "Receive at fresh addresses through one ENS name and pay network costs in the asset being sent.",
+    withdrawalFee:
+      "Ordinary sends include network costs and an operational buffer. Swaps, bridges and pool deposits have separate fees.",
+    transferModel:
+      "Resolve the recipient’s name to a fresh account and send a standard Ethereum payment.",
+    privacyModel:
+      "The sender and amount remain public. The name service handles lookups and the recipient manages the addresses together.",
+    cryptography:
+      "Stealth addresses separate receipts. The wallet supports delegated execution for gas payments.",
+    compliance:
+      "The web app has access restrictions. Optional Privacy Pools deposits follow separate screening rules.",
+    custody:
+      "The wallet is self-custodial. Keep the recovery backup for the chosen login method.",
+    userCaveat:
+      "Reusing an old address defeats rotation. This comparison covers direct receipts only.",
+    sources: [
+      { label: "Cloaked wallet", href: "https://www.clkd.xyz/" },
+      { label: "Terms and fees", href: "https://clkd.xyz/docs/terms" },
+      {
+        label: "Wallet specifications",
+        href: "https://github.com/ethereum/ethereum-org-website/issues/18211",
+      },
+    ],
+  },
+  {
+    id: "zama",
+    name: "Zama Confidential Tokens",
+    provider: "Zama",
+    status: "Mainnet",
+    privacyType: "Confidential tokens",
+    sender: "Public",
+    recipient: "Public",
+    amount: "Encrypted",
+    url: "https://app.zama.org/",
+    logoDomain: "zama.org",
+    accent: "#FFD208",
+    networks: ["Ethereum"],
+    assets: ["cUSDC", "cUSDT", "cZAMA", "cAUSD", "cBRON"],
+    bestFor:
+      "Pay a known address while keeping the token balance and payment amount encrypted.",
+    amountModel:
+      "Wrap a supported token 1:1 into its confidential counterpart.",
+    depositFee:
+      "The wrapper issues tokens 1:1. Check the transaction cost in the app.",
+    withdrawalFee:
+      "Redeem 1:1 after decryption. Check the quoted network cost.",
+    transferFee:
+      "Encrypted inputs and decryption can incur protocol fees. An app or relayer may cover them. Check the quote for network costs.",
+    waitTime:
+      "Redemption requires decryption before the underlying tokens can be released.",
+    transferModel:
+      "Transfer an encrypted amount to a public address using a confidential token contract.",
+    privacyModel:
+      "Addresses and transaction history remain visible. Authorized parties can decrypt amounts. Wrapping and redemption expose underlying token movements.",
+    cryptography:
+      "Fully homomorphic encryption lets contracts update encrypted balances. A distributed key service handles authorized decryption.",
+    compliance:
+      "Access permissions govern disclosure. The underlying token’s issuer restrictions can still apply.",
+    custody:
+      "Users hold wrapped tokens in their wallets. Redemption depends on the wrapper contract and decryption service.",
+    userCaveat:
+      "A public wrap followed by a single payment may reveal the likely amount through timing.",
+    sources: [
+      {
+        label: "Wrapper registry",
+        href: "https://www.zama.org/confidential-tokens",
+      },
+      {
+        label: "Protocol design",
+        href: "https://docs.zama.org/protocol/zama-protocol-litepaper",
+      },
+      { label: "Zama app", href: "https://app.zama.org/" },
     ],
   },
 ];
 
-export const privacyProtocolGroups: PrivacyProtocolGroup[] = [
-  {
-    id: "tornado-cash",
-    name: "Tornado Cash",
-    description:
-      "Classic fixed-denomination mixer contracts plus Nova's Gnosis shielded-balance model.",
-    entries: privacyProtocols.filter((entry) => entry.id === "tornado-cash"),
-  },
-  {
-    id: "railgun",
-    name: "RAILGUN",
-    description:
-      "Private DeFi middleware with 0zk addresses, encrypted balances, and broadcaster-submitted transactions.",
-    entries: privacyProtocols.filter((entry) => entry.id === "railgun"),
-  },
-  {
-    id: "privacy-pools",
-    name: "Privacy Pools",
-    description:
-      "0xbow's ASP-screened privacy pools, shown by version because V2 is currently a separate Sepolia testnet.",
-    entries: privacyProtocols.filter(
-      (entry) => entry.parentId === "privacy-pools"
-    ),
-  },
-  {
-    id: "veil-cash",
-    name: "Veil Cash",
-    description:
-      "Base-native ETH and USDC privacy pools with verified-user and 0xbow-screened deposit paths.",
-    entries: privacyProtocols.filter((entry) => entry.id === "veil-cash"),
-  },
-];
+const groupDescriptions: Record<string, string> = {
+  "tornado-cash":
+    "Classic fixed-denomination mixer contracts plus Nova's Gnosis shielded-balance model.",
+  railgun:
+    "Private DeFi middleware with 0zk addresses, encrypted balances, and broadcaster-submitted transactions.",
+  "privacy-pools":
+    "V1 supports private withdrawals. V2 adds private transfers, with swaps and yield on supported networks.",
+  mirage:
+    "Private payments on Ethereum. Recipients use their existing wallets without signing up or claiming funds.",
+  tacit:
+    "Starfish pools earn fees on private payments. Tacit Pay supports shielded ETH payments.",
+};
+
+export function getPrivacyGroups(
+  filter: PrivacyFilter
+): PrivacyProtocolGroup[] {
+  const groups = new Map<string, PrivacyProtocolGroup>();
+  for (const entry of privacyProtocols) {
+    if (filter !== "All" && entry.privacyType !== filter) continue;
+    const id = entry.parentId ?? entry.id;
+    const group = groups.get(id);
+    if (group) group.entries.push(entry);
+    else
+      groups.set(id, {
+        id,
+        name: id === "tacit" ? "Tacit" : entry.name,
+        description: groupDescriptions[id] ?? entry.bestFor,
+        entries: [entry],
+      });
+  }
+  return Array.from(groups.values());
+}
 
 export const comparisonFields = [
+  "privacyType",
+  "sender",
+  "recipient",
+  "amount",
   "networks",
   "assets",
   "amountModel",
@@ -458,6 +828,10 @@ export const comparisonFields = [
 ] as const;
 
 export const fieldLabels: Record<(typeof comparisonFields)[number], string> = {
+  privacyType: "Privacy type",
+  sender: "Sender",
+  recipient: "Recipient",
+  amount: "Transfer amount",
   networks: "Networks",
   assets: "Assets",
   amountModel: "Amount model",
